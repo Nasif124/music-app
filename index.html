@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>MyDeezerMusicApp — Debug Friendly</title>
+<style>
+  :root{--bg:#f7f8fb;--card:#fff;--text:#111;--accent:#007bff}
+  [data-theme="dark"]{--bg:#0f1115;--card:#101217;--text:#eef;--accent:#66aaff}
+  *{box-sizing:border-box}
+  body{font-family:system-ui,Segoe UI,Roboto,Arial;margin:0;background:var(--bg);color:var(--text);padding:18px}
+  header{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+  #search-bar{display:flex;gap:8px}
+  input{padding:8px;border-radius:8px;border:1px solid #ccc;min-width:280px}
+  button{padding:8px 12px;border-radius:8px;border:0;background:var(--accent);color:#fff;cursor:pointer}
+  #results{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:18px}
+  .track{background:var(--card);padding:12px;border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,0.06)}
+  .track img{width:100%;border-radius:8px}
+  .meta{margin-top:8px}
+  .status{margin-top:10px;color:#666;font-size:14px}
+  pre {background:#111;color:#fff;padding:8px;border-radius:6px;overflow:auto;max-height:160px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h2 style="margin:0">🎵 MyDeezerMusicApp</h2>
+    <div style="font-size:13px;color:#666">Debug-friendly build</div>
+  </div>
+  <div>
+    <button id="demo-btn" title="Load demo search">Load Demo</button>
+  </div>
+</header>
+
+<section id="search-area">
+  <div id="search-bar">
+    <input id="query" placeholder="Search songs, artists, albums (e.g. Blinding Lights)" />
+    <button id="search">Search</button>
+    <button id="clear">Clear</button>
+  </div>
+  <div class="status" id="status">Ready.</div>
+</section>
+
+<main>
+  <div id="results"></div>
+  <h4>Network / Response debug (open console too)</h4>
+  <pre id="debug" aria-live="polite">No debug output yet.</pre>
+</main>
+
+<script>
+const API_BASE = 'https://api.deezer.com/search/track?q=';
+const ALLORIGINS_RAW = 'https://api.allorigins.win/raw?url='; // returns raw content (easier to parse)
+const resultsEl = document.getElementById('results');
+const debugEl = document.getElementById('debug');
+const statusEl = document.getElementById('status');
+const qInput = document.getElementById('query');
+
+function updateDebug(msg){
+  console.log(msg);
+  debugEl.textContent = typeof msg === 'string' ? msg : JSON.stringify(msg, null, 2);
+}
+
+function setStatus(text){
+  statusEl.textContent = text;
+}
+
+/** Primary search function: uses AllOrigins/raw to bypass CORS */
+async function searchTracks(){
+  const q = qInput.value.trim();
+  if(!q){ setStatus('Type a search term first.'); return; }
+  setStatus('Loading...');
+  resultsEl.innerHTML = '';
+  updateDebug(`Fetching: ${ALLORIGINS_RAW + encodeURIComponent(API_BASE + q)}`);
+
+  try{
+    const res = await fetch(ALLORIGINS_RAW + encodeURIComponent(API_BASE + q), {cache: 'no-store'});
+    updateDebug({ok: res.ok, status: res.status, url: res.url});
+    if(!res.ok){
+      const txt = await res.text();
+      updateDebug({errorText: txt});
+      setStatus('Proxy returned HTTP ' + res.status);
+      return;
+    }
+    // AllOrigins/raw returns the JSON body directly (string) — parse it:
+    const data = await res.json();
+    updateDebug({received: Array.isArray(data.data) ? `tracks: ${data.data.length}` : 'unexpected', sample:data.data && data.data[0]});
+    renderTracks(data.data || []);
+    setStatus(`Loaded ${data.data ? data.data.length : 0} tracks.`);
+  }catch(err){
+    updateDebug(err.toString());
+    setStatus('Error — check Console (F12) for details.');
+    // Provide fallback: try wrapper endpoint (older style)
+    try{
+      updateDebug('Attempting fallback via api.allorigins.win/get?url=');
+      const fallback = await fetch('https://api.allorigins.win/get?url=' + encodeURIComponent(API_BASE + q));
+      const w = await fallback.json();
+      updateDebug({fallbackWrapper: w});
+      const parsed = JSON.parse(w.contents);
+      renderTracks(parsed.data || []);
+      setStatus(`Loaded ${parsed.data ? parsed.data.length : 0} tracks via fallback.`);
+    }catch(e2){
+      updateDebug('Fallback also failed: ' + e2);
+    }
+  }
+}
+
+function renderTracks(tracks){
+  resultsEl.innerHTML = '';
+  if(!tracks || tracks.length === 0){ resultsEl.innerHTML = '<div style="color:#666">No results</div>'; return; }
+  for(const t of tracks){
+    const div = document.createElement('div');
+    div.className = 'track';
+    div.innerHTML = `
+      <img src="${t.album?.cover_medium || ''}" alt="${t.title}">
+      <div class="meta">
+        <strong>${t.title}</strong><div style="font-size:13px;color:#666">${t.artist?.name || ''}</div>
+        <audio controls style="width:100%;margin-top:8px" src="${t.preview || ''}"></audio>
+        <div style="margin-top:8px">
+          <button onclick='saveFav(${t.id})'>❤ Favorite</button>
+        </div>
+      </div>
+    `;
+    resultsEl.appendChild(div);
+  }
+}
+
+window.saveFav = function(id){
+  // small helper: store by id; alert user
+  setStatus('Saving favorite (id: ' + id + ')');
+  let fav = JSON.parse(localStorage.getItem('favList')||'[]');
+  if(!fav.includes(id)){ fav.push(id); localStorage.setItem('favList', JSON.stringify(fav)); alert('Saved!'); }
+  else alert('Already saved.');
+};
+
+// Demo + event wiring
+document.getElementById('search').addEventListener('click', searchTracks);
+document.getElementById('clear').addEventListener('click', ()=>{ qInput.value=''; resultsEl.innerHTML=''; updateDebug('cleared'); setStatus('Ready.') });
+document.getElementById('demo-btn').addEventListener('click', ()=>{ qInput.value='Blinding Lights'; searchTracks(); });
+
+// Quick console test helper (copy/paste to console)
+// fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent('https://api.deezer.com/search/track?q=blinding+lights')}`).then(r=>r.json()).then(console.log).catch(console.error);
+
+updateDebug('Ready — try a search. Open DevTools (F12) if it fails.');
+</script>
+</body>
+</html>
